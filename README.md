@@ -1,4 +1,4 @@
-# Sinhala image-to-Excel
+# Sinhala image-to-Excel (personal Colab project)
 
 Implementation lives in `.py` modules. `colab_runner.ipynb` is only the Colab
 orchestrator: it installs packages, imports modules, uploads files, runs training,
