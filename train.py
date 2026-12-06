@@ -2,13 +2,32 @@ import torch
 from trl import SFTConfig,SFTTrainer
 from config import *
 from data import read_annotations,split_rows,make_dataset
-from model import processor,quant_config,lora_config
+from model import compute_dtype,lora_config,processor,quant_config,supports_native_bf16
+
+def _ensure_safe_chunked_logprob(dtype):
+    """Disable TRL's out_dtype addmm path if unsupported by this CUDA GPU."""
+    if dtype not in (torch.float16, torch.bfloat16):
+        return
+    try:
+        acc = torch.zeros((1, 1), device="cuda", dtype=torch.float32)
+        a = torch.zeros((1, 1), device="cuda", dtype=dtype)
+        b = torch.zeros((1, 1), device="cuda", dtype=dtype)
+        torch.addmm(acc, a, b, out_dtype=torch.float32, out=acc)
+    except RuntimeError:
+        try:
+            import trl.kernels.chunked_logprob as chunked_logprob
+            if hasattr(chunked_logprob, "_MM_OUT_DTYPE"):
+                chunked_logprob._MM_OUT_DTYPE = False
+        except ImportError:
+            pass
 
 def train(csv_path):
     if not torch.cuda.is_available(): raise RuntimeError("Select Runtime > Change runtime type > GPU.")
     rows=read_annotations(csv_path); train_rows,val_rows=split_rows(rows)
     train_ds=make_dataset(train_rows,SYSTEM_PROMPT,USER_PROMPT)
     val_ds=make_dataset(val_rows,SYSTEM_PROMPT,USER_PROMPT)
+    use_bf16=supports_native_bf16(); dtype=compute_dtype()
+    _ensure_safe_chunked_logprob(dtype)
     proc=processor(); qconfig=quant_config()
     args=SFTConfig(output_dir=str(OUT_DIR/"checkpoints"),num_train_epochs=EPOCHS,
         per_device_train_batch_size=BATCH_SIZE,per_device_eval_batch_size=1,
@@ -17,12 +36,12 @@ def train(csv_path):
         logging_steps=5,eval_strategy="epoch",save_strategy="epoch",
         save_total_limit=2,load_best_model_at_end=True,metric_for_best_model="eval_loss",
         greater_is_better=False,prediction_loss_only=True,
-        fp16=not torch.cuda.is_bf16_supported(),
-        bf16=torch.cuda.is_bf16_supported(),gradient_checkpointing=True,
+        fp16=not use_bf16,
+        bf16=use_bf16,gradient_checkpointing=True,
         gradient_checkpointing_kwargs={"use_reentrant":False},optim="paged_adamw_8bit",
         max_length=None,packing=False,report_to="none",remove_unused_columns=False,
         dataloader_num_workers=0,model_init_kwargs={
-          "torch_dtype":torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16,
+          "torch_dtype":dtype,
           "device_map":"auto","quantization_config":qconfig,"attn_implementation":"sdpa"})
     trainer=SFTTrainer(model=MODEL_ID,args=args,train_dataset=train_ds,eval_dataset=val_ds,
         processing_class=proc,peft_config=lora_config())
