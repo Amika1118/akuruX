@@ -3,6 +3,7 @@ from peft import PeftModel
 from config import *
 from model import processor,load_base
 from PIL import Image,ImageOps
+from validation import validate_payload
 
 def load_adapter():
     proc=processor(); model=PeftModel.from_pretrained(load_base(),str(ADAPTER_DIR))
@@ -24,6 +25,4 @@ def parse_json(text):
     a,b=text.find("{"),text.rfind("}")
     if a<0 or b<=a: raise ValueError("No JSON object in model response.")
     obj=json.loads(text[a:b+1])
-    if not isinstance(obj,dict) or not isinstance(obj.get("records"),list):
-        raise ValueError("Expected object with records list.")
-    return obj
+    return validate_payload(obj)

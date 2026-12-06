@@ -1,6 +1,8 @@
+import os
 from pathlib import Path
+
 MODEL_ID = "Qwen/Qwen2-VL-2B-Instruct"
-ROOT = Path("/content/sinhala_image_to_excel")
+ROOT = Path(os.environ.get("AKURUX_ROOT", "/content/sinhala_image_to_excel"))
 DATA_DIR = ROOT / "data"
 OUT_DIR = ROOT / "outputs"
 ADAPTER_DIR = OUT_DIR / "adapter"
