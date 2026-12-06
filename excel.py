@@ -1,3 +1,4 @@
+from numbers import Real
 from pathlib import Path
 import pandas as pd, openpyxl
 
@@ -25,9 +26,9 @@ def export_approved(template_path,review_df,output_path):
         if day not in days: raise ValueError(f"Day not in template: {day}")
         if heading not in headers: raise KeyError(f"Unknown Excel heading: {heading}")
         if pd.isna(value): continue
-        if isinstance(value,bool) or not isinstance(value,(int,float)): raise TypeError(value)
+        if isinstance(value,bool) or not isinstance(value,Real): raise TypeError(value)
         cell=ws.cell(days[day],headers[heading])
         if isinstance(cell.value,str) and cell.value.startswith("="): raise ValueError(f"Formula protected: {cell.coordinate}")
-        cell.value=value; written.append(cell.coordinate)
+        cell.value=int(value) if isinstance(value,int) else float(value); written.append(cell.coordinate)
     Path(output_path).parent.mkdir(parents=True,exist_ok=True); wb.save(output_path)
     return written

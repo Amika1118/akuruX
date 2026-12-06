@@ -18,7 +18,7 @@ def read_annotations(csv_path):
             raise ValueError(f"Bad JSON schema on row {i}")
         with Image.open(p) as im: im.verify()
         rows.append({"image_path":str(p),"target_json":json.dumps(target,ensure_ascii=False),
-                     "group_id":str(r.group_id) if "group_id" in df.columns else str(i)})
+                     "group_id":str(r.group_id) if "group_id" in df.columns and pd.notna(r.group_id) else str(i)})
     if len(rows)<8: raise ValueError("At least 8 labelled examples are needed for a pipeline smoke test.")
     if len(rows)<50: print("WARNING: small dataset; this is only an experiment.")
     return rows
@@ -31,11 +31,13 @@ def split_rows(rows,seed=42):
     return train_test_split(rows,test_size=.15,random_state=seed)
 
 def make_dataset(rows, system_prompt, user_prompt):
-    """Build a TRL conversational VLM dataset with decoded PIL images.
+    """Build a TRL conversational VLM dataset with a decoded `images` column.
 
-    The nested Image feature is important: without it, Hugging Face Datasets
-    serializes a PIL image as a {path, bytes} dictionary. Qwen's image processor
-    expects a PIL image (or image URL/path), not that dictionary.
+    Images live in the top-level `images` column (`List(HFImage())`) rather than
+    inside `messages[*].content[*]`. Keeping an `"image"` key (even `None`)
+    inside text content dicts triggers Qwen2-VL's `'image' in content` chat
+    template branch and drops the text, while a top-level `images` column lets
+    TRL's `SFTTrainer` use its native VLM collator cleanly.
     """
     items = []
     for r in rows:
@@ -43,43 +45,44 @@ def make_dataset(rows, system_prompt, user_prompt):
             image = ImageOps.exif_transpose(im).convert("RGB").copy()
 
         items.append({
+            "images": [image],
             "messages": [
                 {
                     "role": "user",
                     "content": [
-                        {"type": "image", "image": image, "text": None},
-                        {"type": "text", "image": None,
+                        {"type": "image", "text": None},
+                        {"type": "text",
                          "text": system_prompt + "\n" + user_prompt},
                     ],
                 },
                 {
                     "role": "assistant",
                     "content": [
-                        {"type": "text", "image": None,
+                        {"type": "text",
                          "text": r["target_json"]}
                     ],
                 },
-            ]
+            ],
         })
 
     features = Features({
+        "images": List(HFImage()),
         "messages": List({
             "role": Value("string"),
             "content": List({
                 "type": Value("string"),
-                "image": HFImage(),
                 "text": Value("string"),
             }),
-        })
+        }),
     })
     dataset = Dataset.from_list(items, features=features)
 
     # Fail early with a useful message if the image feature did not decode.
-    first_image = dataset[0]["messages"][0]["content"][0]["image"]
+    first_image = dataset[0]["images"][0]
     if not isinstance(first_image, Image.Image):
         raise TypeError(
             "Dataset image did not decode to PIL.Image. Check the installed "
-            "datasets version and nested HFImage feature. Got: "
+            "datasets version and HFImage feature. Got: "
             f"{type(first_image)!r}"
         )
     return dataset
